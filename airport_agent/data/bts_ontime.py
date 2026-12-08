@@ -5,6 +5,7 @@ Again no API, just static files on a slow server. Each month is ~30 MB, so we
   2. immediately shrink it to one row per origin airport per month,
   3. cache only that small aggregate and delete the big zip.
 """
+import sys
 import time
 import zipfile
 
@@ -48,7 +49,7 @@ def _download(year: int, month: int, retries: int = 8, chunk: int = 1 << 20) -> 
                         handle.write(block)
             break
         except requests.RequestException as error:
-            print(f"On-Time {year}-{month:02d}: attempt {attempt} failed ({error}); resuming")
+            print(f"On-Time {year}-{month:02d}: attempt {attempt} failed ({error}); resuming", file=sys.stderr)
             time.sleep(3 * attempt)
     else:
         raise RuntimeError(f"On-Time {year}-{month:02d}: gave up after {retries} attempts")

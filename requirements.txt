@@ -7,3 +7,5 @@ langgraph
 langchain-openai
 streamlit
 pytest
+mcp
+langchain-mcp-adapters

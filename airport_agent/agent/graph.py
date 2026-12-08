@@ -14,7 +14,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
-from airport_agent.agent.tools import TOOLS
+from airport_agent.agent.tools import load_tools, run_sync
 from airport_agent.config import OPENAI_MODEL
 
 SYSTEM_PROMPT = """You are an analyst assistant for a firm that invests in US airport modernization projects.
@@ -44,37 +44,55 @@ RULES
 - Be concise: lead with the answer, then the reasoning, then caveats."""
 
 
-def build_agent():
+async def build_agent_async():
+    """Connect to the MCP server, then build the graph around its tools."""
     load_dotenv()
     if not os.getenv("OPENAI_API_KEY"):
         raise RuntimeError("OPENAI_API_KEY is not set. Copy .env.example to .env and add your key.")
-    llm = ChatOpenAI(model=OPENAI_MODEL, temperature=0).bind_tools(TOOLS)
+    tools = await load_tools()
+    llm = ChatOpenAI(model=OPENAI_MODEL, temperature=0).bind_tools(tools)
 
-    def call_model(state: MessagesState):
-        return {"messages": [llm.invoke([SystemMessage(SYSTEM_PROMPT)] + state["messages"])]}
+    async def call_model(state: MessagesState):
+        return {"messages": [await llm.ainvoke([SystemMessage(SYSTEM_PROMPT)] + state["messages"])]}
 
     graph = StateGraph(MessagesState)
     graph.add_node("agent", call_model)
-    graph.add_node("tools", ToolNode(TOOLS))
+    graph.add_node("tools", ToolNode(tools))
     graph.add_edge(START, "agent")
     graph.add_conditional_edges("agent", tools_condition)  # -> "tools" if the LLM asked for tools, else END
     graph.add_edge("tools", "agent")
     return graph.compile(checkpointer=InMemorySaver())
 
 
-def ask_with_trace(agent, question: str, thread_id: str = "default") -> tuple[str, list[dict]]:
+def build_agent():
+    """Sync entry point: starts the MCP server on the shared background loop."""
+    return run_sync(build_agent_async())
+
+
+def _text(content) -> str:
+    """MCP tool results arrive as a string or a list of content blocks; the UI wants plain text."""
+    if isinstance(content, list):
+        return "\n".join(block.get("text", "") if isinstance(block, dict) else str(block) for block in content)
+    return content
+
+
+async def ask_with_trace_async(agent, question: str, thread_id: str = "default") -> tuple[str, list[dict]]:
     """Send one user message; the checkpointer supplies earlier turns for this thread.
     Returns the answer and the tool calls made for THIS question (name, args, result)."""
-    result = agent.invoke({"messages": [("user", question)]}, config={"configurable": {"thread_id": thread_id}})
+    result = await agent.ainvoke({"messages": [("user", question)]}, config={"configurable": {"thread_id": thread_id}})
     messages = result["messages"]
     start = max(i for i, m in enumerate(messages) if m.type == "human")  # this turn begins at the last user message
-    results = {m.tool_call_id: m.content for m in messages[start:] if m.type == "tool"}
+    results = {m.tool_call_id: _text(m.content) for m in messages[start:] if m.type == "tool"}
     trace = [
         {"name": call["name"], "args": call["args"], "result": results.get(call["id"])}
         for m in messages[start:] if m.type == "ai"
         for call in m.tool_calls
     ]
-    return messages[-1].content, trace
+    return _text(messages[-1].content), trace
+
+
+def ask_with_trace(agent, question: str, thread_id: str = "default") -> tuple[str, list[dict]]:
+    return run_sync(ask_with_trace_async(agent, question, thread_id))
 
 
 def ask(agent, question: str, thread_id: str = "default") -> str:

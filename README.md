@@ -18,7 +18,7 @@ copy .env.example .env   # then put your OPENAI_API_KEY in .env
 .\.venv\Scripts\python -m airport_agent.data.build_cache   # one-time: downloads and caches all data (about 25 min the first time)
 .\.venv\Scripts\streamlit run app.py                       # chat UI
 .\.venv\Scripts\python -m airport_agent.agent              # or: terminal chat
-.\.venv\Scripts\python -m pytest                           # 33 tests, no network or LLM needed
+.\.venv\Scripts\python -m pytest                           # 36 tests, no network or LLM needed
 ```
 
 Questions it handles (the sidebar has them as one-click examples):
@@ -46,13 +46,13 @@ flowchart TD
     end
 
     subgraph DETZONE["Deterministic zone: every number comes from here, no LLM, unit tested"]
-        TL["6 tools<br/>find, rank, compare, long haul,<br/>unmet demand, data coverage"]
+        TL["MCP server, 6 tools<br/>find, rank, compare, long haul,<br/>unmet demand, data coverage"]
         SM["Scoring + metrics<br/>plain pandas"]
         C[("Parquet cache")]
         TL --> SM --> C
     end
 
-    AG -->|tool call| TL
+    AG -->|MCP tool call, stdio| TL
     TL -.->|"numbers + assumptions + caveats"| AG
     AG -->|answer + tool trace| UI
 
@@ -172,7 +172,7 @@ There is no free data on passengers turned away, so this looks for the symptoms:
 - **Ambiguous places:** "LA" is resolved to LAX. BUR, LGB and ONT are available on request (there is also a "los angeles area" region).
 - **Foreign origins** are excluded from airport metrics (only US origin airports are analysed).
 - **In-memory conversation memory** is lost when the server restarts.
-- **LLM behavior is not covered by automated tests.** The 33 tests cover everything except the model's wording. We checked the four assignment questions and follow-ups by hand.
+- **LLM behavior is not covered by automated tests.** The 36 tests cover everything except the model's wording. We checked the four assignment questions and follow-ups by hand.
 - **International totals** differ by 1 to 4% between T-100 and Socrata in 2024 (see above).
 - **Voice is input only**: answers are not read aloud. Transcription (OpenAI `gpt-4o-mini-transcribe`) can mishear names, so the transcript is shown as your message and a vocabulary hint of airport codes is sent with each recording. The transcription call is tested with a fake client and a real text-to-speech round trip; the microphone click itself was not tested.
 
@@ -189,3 +189,16 @@ I built this with Claude Code as a pair, but I stayed the decision-maker. I work
 5. **Verification, not trust.** Each step has tests with hand-computed expectations, and I checked results against known numbers (BOS passengers against FAA enplanements, international passengers against the Socrata API).
 
 What AI did well here: researching sources quickly, boilerplate, and writing tests. What needed my judgment: scoring choices, definitions such as "long haul", and deciding when a result looked wrong.
+
+## MCP server
+
+The six tools are served by an MCP server (`airport_agent/mcp_server.py`, FastMCP, stdio). The agent starts it
+as a subprocess and talks to it as an MCP client, so no extra process needs to be run by hand. The same server works with any MCP client.
+
+```
+.\.venv\Scripts\python -m airport_agent.mcp_server          # run standalone
+claude mcp add airports -- <path-to>\.venv\Scripts\python -m airport_agent.mcp_server   # Claude Code
+```
+
+For Claude Desktop, add the same command and args under `mcpServers` in `claude_desktop_config.json`.
+Run these from the project root so the cache under `data/cache` is found.

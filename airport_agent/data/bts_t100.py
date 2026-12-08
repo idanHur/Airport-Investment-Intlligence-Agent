@@ -8,6 +8,7 @@ The result is cached as parquet, so the network is only touched once per year.
 """
 import io
 import re
+import sys
 import time
 import zipfile
 
@@ -78,7 +79,7 @@ def load_year(year: int, retries: int = 3, refresh: bool = False) -> pd.DataFram
         except (requests.RequestException, RuntimeError) as error:
             if attempt == retries:
                 raise
-            print(f"T-100 {year}: attempt {attempt} failed ({error}); retrying")
+            print(f"T-100 {year}: attempt {attempt} failed ({error}); retrying", file=sys.stderr)
             time.sleep(5 * attempt)
     if frame.empty:
         raise RuntimeError(f"BTS returned no rows for {year}; data may not be published yet")
